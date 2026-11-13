@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "SessionStart": [{"matcher":"startup|resume|clear|compact","hooks":[{"type":"command","command":"node -e \"import(require('url').pathToFileURL(require('path').join(process.env.CLAUDE_PLUGIN_ROOT, 'runtime/hook.mjs')).href)\"","timeout":15,"statusMessage":"加载跨对话记忆"}]}],
+    "UserPromptSubmit": [{"hooks":[{"type":"command","command":"node -e \"import(require('url').pathToFileURL(require('path').join(process.env.CLAUDE_PLUGIN_ROOT, 'runtime/hook.mjs')).href)\"","timeout":15,"statusMessage":"检索相关记忆"}]}],
+    "Stop": [{"hooks":[{"type":"command","command":"node -e \"import(require('url').pathToFileURL(require('path').join(process.env.CLAUDE_PLUGIN_ROOT, 'runtime/hook.mjs')).href)\"","timeout":15,"statusMessage":"保存对话证据"}]}]
+  }
+}

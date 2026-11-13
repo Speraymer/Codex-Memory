@@ -1,0 +1,5 @@
+{
+  "name": "zhangyusong-local",
+  "owner": {"name": "Speraymer"},
+  "plugins": [{"name":"global-memory","source":"./plugins/global-memory","description":"有来源、可纠错、按项目和时间检索的本地跨对话记忆"}]
+}

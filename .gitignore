@@ -1,0 +1,21 @@
+# Local memory, chat history, credentials, installation backups and test output.
+node_modules/
+work/
+test-results/
+archive/
+.codex/
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+*.jsonl
+*.zip
+*.pem
+*.key
+auth.json
+projects.json

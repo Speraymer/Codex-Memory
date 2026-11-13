@@ -1,0 +1,10 @@
+{
+  "name": "global-memory",
+  "version": "1.0.2",
+  "description": "带原文证据、项目作用域、事件时间和可恢复版本的跨对话记忆。",
+  "author": {"name": "Speraymer"},
+  "license": "MIT",
+  "mcpServers": "./.mcp.json",
+  "hooks": "./hooks/hooks.json",
+  "interface": {"displayName": "全局记忆", "shortDescription": "记住长期事实，按时间保存项目事件", "category": "Productivity", "capabilities": ["Tools", "Lifecycle hooks"]}
+}

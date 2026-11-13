@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "global_memory": {
+      "command": "node",
+      "env_vars": [
+        "CODEX_HOME",
+        "GLOBAL_MEMORY_HOME"
+      ],
+      "args": [
+        "${PLUGIN_ROOT}/runtime/server.mjs"
+      ],
+      "startup_timeout_sec": 20,
+      "tool_timeout_sec": 30
+    }
+  }
+}
