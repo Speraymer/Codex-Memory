@@ -72,14 +72,18 @@ export class MemoryStore {
       .filter(p => p.root && (path === p.root || path.startsWith(p.root + sep) || path.startsWith(p.root + '/')))
       .sort((a,b) => b.root.length-a.root.length)[0]?.id || null
   }
-  projectForQuery(query = '', cwd = '') {
+  namedProjects(query = '') {
     const text=String(query).toLowerCase()
     const matches=(this.get('projects')||[]).filter(p=>(p.aliases||[]).some(alias=>{
       const key=String(alias).toLowerCase();if(key.length<2)return false
       if (/^[a-z0-9_-]+$/.test(key)) return new RegExp(`(^|[^a-z0-9_])${key.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}($|[^a-z0-9_])`,'i').test(text)
       return text.includes(key)
     }))
-    return matches.length===1?matches[0].id:matches.length>1?null:this.projectFor(cwd)
+    return matches.map(p=>p.id)
+  }
+  projectForQuery(query = '', cwd = '') {
+    const names=this.namedProjects(query)
+    return names.length===1?names[0]:names.length>1?null:this.projectFor(cwd)
   }
   addEvidence(input) {
     if (!['user','assistant_final','user_instruction'].includes(input.role)) throw new Error('证据只接受用户原话、用户规则或正式最终回复')
@@ -174,7 +178,8 @@ export class MemoryStore {
     })
   }
   search(query, {projectId,cwd,limit=8,asOf}={}) {
-    projectId ||= this.projectForQuery(query,cwd)
+    const named=this.namedProjects(query)
+    const primary=projectId || (named.length===1?named[0]:named.length?null:this.projectFor(cwd))
     if (asOf && !Number.isFinite(Date.parse(asOf))) throw new Error('查询时间无效')
     let store=this.get('store')
     if (asOf) {
@@ -182,8 +187,16 @@ export class MemoryStore {
       store={...store,memories:store.memories.filter(m=>Date.parse(m.validFrom||m.createdAt)<=when).map(m=>m.supersededAt&&Date.parse(m.supersededAt)>when?{...m,supersededBy:null}:m)}
     }
     const config={policy:{maxItems:Math.min(20,limit),maxChars:5000,stableMax:Math.min(20,limit)}}
-    const result=recall(store,query,asOf?Date.parse(asOf):Date.now(),config,tokenizer,undefined,{projectId})
-    return result.selected.map(({m,P})=>({id:m.id,text:m.text,kind:m.kind,scope:m.scope||'global',projectId:m.projectId||null,eventAt:m.at,observedAt:m.observedAt||m.createdAt,evidenceStatus:m.evidenceStatus||'legacy_unverified',uncertainty:m.uncertainty||null,evidenceIds:m.evidenceIds||[],score:P}))
+    const now=asOf?Date.parse(asOf):Date.now()
+    const scoped=recall(store,query,now,config,tokenizer,undefined,{projectId:primary})
+    let selected=scoped.selected
+    const across=named.length>1 || /跨项目|各(?:个)?项目|哪些项目|其他项目|别的项目|多个项目|之前那个项目/.test(query)
+    const strongLocal=selected.some(row=>row.grounded && row.C>=0.55 && (!primary || row.m.projectId===primary))
+    if (!projectId && (across || !primary || !strongLocal)) {
+      const wide=recall(store,query,now,config,tokenizer,undefined,{projectId:primary,expand:true,named,across})
+      if (wide.selected.some(row=>row.m.projectId && row.m.projectId!==primary)) selected=wide.selected
+    }
+    return selected.map(({m,P})=>({id:m.id,text:m.text,kind:m.kind,scope:m.scope||'global',projectId:m.projectId||null,...(m.projectId && m.projectId!==primary?{crossProject:true}:{}),eventAt:m.at,observedAt:m.observedAt||m.createdAt,evidenceStatus:m.evidenceStatus||'legacy_unverified',uncertainty:m.uncertainty||null,evidenceIds:m.evidenceIds||[],score:P}))
   }
   forget(id) {
     return this.transaction('forget', store=>{

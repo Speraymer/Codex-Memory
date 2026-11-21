@@ -20,8 +20,9 @@ try {
     promptId=store.addEvidence({thread_id:sessionId,message_id:messageId,turn_id:input.turn_id||messageId,timestamp:at,role:'user',source_kind:'user',project_id:projectId,text:prompt})
     const hash=createHash('sha256').update(prompt).digest('hex')
     store.db.prepare('INSERT INTO turns VALUES (?,?,?,?,?,0) ON CONFLICT(session_id) DO UPDATE SET prompt_id=excluded.prompt_id,prompt_hash=excluded.prompt_hash,project_id=excluded.project_id,at=excluded.at,block_count=0').run(sessionId,promptId,hash,projectId,at)
-    const selected=store.search(prompt,{projectId,limit:6})
+    const selected=store.search(prompt,{cwd:input.cwd||process.cwd(),limit:6})
     if(selected.length) context+='\n相关记忆：\n'+selected.map(m=>JSON.stringify(m)).join('\n')
+    if(selected.some(m=>m.crossProject)) context+='\n跨项目检索结果按各条 projectId 归属，仅用作对应项目的历史线索。'
     {
       const originals=store.searchEvidence(prompt,{projectId,limit:4}).filter(e=>e.id!==promptId).slice(0,selected.length<2?3:1)
       if(originals.length) context+='\n可追溯历史线索（不是已确认事实）：\n'+originals.map(e=>JSON.stringify({...e,text:e.text.slice(0,650)})).join('\n')

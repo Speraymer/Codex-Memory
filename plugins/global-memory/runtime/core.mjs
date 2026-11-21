@@ -141,6 +141,7 @@ function tokensOf(memory, tokenize) {
   return new Set(searchTokens([memory.text, memory.factKey, ...(memory.entities || []), ...(memory.tags || []), ...(memory.related || [])].join(' '), tokenize))
 }
 const STOP_WORDS = new Set('我 你 您 他 她 它 我们 你们 他们 我的 你的 您的 他的 她的 我在 用户 这个 那个 这些 那些 一个 一些 的 地 得 了 着 过 在 和 与 及 或 也 都 是 有 用 要 会 可以 请 帮 帮我 给 吗 呢 啊 怎么 什么 哪 哪里 哪儿 哪个 哪些 是否 能不能 如何 现在 一下 之前 关于 说 知道 记得'.split(' '))
+const GENERIC_CLUES = new Set('问题 项目 任务 执行 查看 实现 完成 目前 状态 情况 之前 之后 仍然 还有 然后 如果 不能 办法 需要 是否 这样 一样 比较 不同 功能 东西 可以 保留 负责'.split(' '))
 export function searchTokens(text, tokenize) { return tokenize(text).filter((word) => !STOP_WORDS.has(word)) }
 
 export function sameMemoryScope(a, b) {
@@ -306,10 +307,90 @@ export function finishEnrichment(store, id, result, now = Date.now()) {
   return true
 }
 
+function textFragments(text) {
+  const fragments = new Set()
+  const lower = String(text).toLowerCase()
+  for (const match of lower.matchAll(/(?<![a-z\d.])(\d+(?:\.\d+)?)\s*([a-z]+|[\p{Script=Han}])/gu)) {
+    fragments.add(match[1]+match[2])
+  }
+  for (const match of lower.matchAll(/[\p{Script=Han}]+|[a-z0-9]+/gu)) {
+    const word = match[0]
+    if (/^[a-z0-9]/.test(word)) {
+      if (word.length > 1 && /[a-z]/.test(word)) fragments.add(word)
+    } else {
+      for (let i = 0; i < word.length; i++) {
+        for (let n = 2; n <= 4 && i+n <= word.length; n++) fragments.add(word.slice(i,i+n))
+      }
+    }
+  }
+  return fragments
+}
+
+// Compare unnamed sources by the prevalence of exact phrases across projects.
+// Overlapping Chinese fragments do not depend on a single word segmentation.
+function filterCompetingProjects(scored, query, primary) {
+  const fragments = textFragments(query)
+  if (!fragments.size) return
+  const profiles = new Map(), matches = new Map()
+  for (const {m,omission} of scored) {
+    if (!m.projectId || omission === 'expired' || omission === 'stale') continue
+    const body = [m.text,m.factKey,...(m.tags || []),...(m.entities || []),...(m.related || [])].join(' ')
+    const hits = textFragments(body).intersection(fragments)
+    matches.set(m.id,hits)
+    if (!profiles.has(m.projectId)) profiles.set(m.projectId,new Set())
+    for (const t of hits) profiles.get(m.projectId).add(t)
+  }
+  const projectCounts = new Map()
+  for (const hits of profiles.values()) for (const t of hits) projectCounts.set(t,(projectCounts.get(t) || 0)+1)
+  const weights = new Map([...projectCounts].map(([t,n])=>[t,Math.log((profiles.size+1)/n)]))
+  const support = new Map(), phraseSupport = new Map(), candidates = []
+  for (const row of scored) {
+    const {m,omission} = row
+    if (!matches.has(m.id) || m.projectId === primary) continue
+    const hits = matches.get(m.id)
+    // A phrase and its nested character fragments are one observation.
+    const independent = [...hits].sort((a,b)=>b.length-a.length).reduce((terms,t)=>{
+      if (!terms.some(longer=>longer.includes(t))) terms.push(t)
+      return terms
+    },[])
+    if (omission) {
+      const unique = independent.filter(t=>projectCounts.get(t) === 1)
+      // An exact number and unit can anchor one clause in a multi-part request.
+      const exactQuantity = unique.some(t=>/^\d+(?:\.\d+)?(?:[a-z]+|\p{Script=Han})$/u.test(t))
+      const coverage = exactQuantity ? row.C : row.queryCoverage
+      if (omission !== 'below-threshold' || coverage < 0.5 || !unique.length || independent.length < 2) continue
+      row.omission = null
+    }
+    candidates.push(row)
+    const score = independent.reduce((sum,t)=>sum+weights.get(t),0)
+    let extra = 0
+    for (const t of profiles.get(m.projectId)) {
+      if (!hits.has(t)) extra = Math.max(extra,weights.get(t))
+    }
+    // One additional project-specific clue can corroborate a passage, regardless of project size.
+    support.set(m.projectId,Math.max(support.get(m.projectId) || 0,score + 0.5*extra))
+    const phraseScore = [...hits].reduce((sum,t)=>sum+weights.get(t),0) + 0.5*extra
+    phraseSupport.set(m.projectId, Math.max(phraseSupport.get(m.projectId) || 0,phraseScore))
+  }
+  const bestPhrase = Math.max(...phraseSupport.values())
+  const plausible = [...support.keys()].filter(id=>phraseSupport.get(id) >= bestPhrase*0.75)
+  const best = Math.max(...plausible.map(id=>support.get(id)))
+  for (const row of candidates) {
+    if (phraseSupport.get(row.m.projectId) < bestPhrase*0.75 || support.get(row.m.projectId) < best*0.75) row.omission = 'weak-project-evidence'
+  }
+}
+
 export function recall(store, query, now, config = {}, tokenize, speech = new SpeechScale(), context = {}) {
   const policy = { ...DEFAULT_POLICY, ...(config.policy || config) }
   const projectId = context.projectId || config.projectId || ''
-  const active = store.memories.filter((m) => !m.supersededBy && !m.deletedAt && (!m.needsReview || context.includeNeedsReview === true) && ((m.scope || 'global') === 'global' || (m.scope === 'project' && projectId && m.projectId === projectId)))
+  const named = context.named || []
+  const active = store.memories.filter(m => {
+    if (m.supersededBy || m.deletedAt || (m.needsReview && !context.includeNeedsReview)) return false
+    if ((m.scope || 'global') === 'global') return true
+    if (m.scope !== 'project' || !m.projectId) return false
+    if (m.projectId === projectId) return true
+    return context.expand && (named.length < 2 || named.includes(m.projectId))
+  })
   const df = new Map()
   const memoryTokens = new Map()
   for (const m of active) {
@@ -334,7 +415,8 @@ export function recall(store, query, now, config = {}, tokenize, speech = new Sp
     const ts = memoryTokens.get(m.id)
     // IDF 只调整排序；常聊的词仍有证据权重，不会因库增长被硬性屏蔽。
     for (const t of clues) if (ts.has(t)) evidence += weights.get(t)
-    let C = evidence / totalWeight
+    const queryCoverage = evidence / totalWeight
+    let C = queryCoverage
     for (const clause of clauses) {
       const shared = clause.filter(t => ts.has(t))
       const meaningful = shared.filter(t => !/^[-+./:\d]+$/.test(t) && !timeOnly.has(t))
@@ -346,11 +428,33 @@ export function recall(store, query, now, config = {}, tokenize, speech = new Sp
     const A = historical ? 1 : freshness(m, now, policy)
     const P = C * A * (policy.baselineWeight + policy.activationWeight * (0.5 + 0.5 * clamp(m.activation ?? 0.5)) + policy.importanceWeight * clamp(m.importance) + policy.emotionWeight * emotion(m, now, policy))
     const expired = !historical && m.validUntil && Date.parse(m.validUntil) <= now
-    return { m, C, P, omission: expired ? 'expired' : C < policy.threshold ? 'below-threshold' : A < 0.05 ? 'stale' : null }
+    const shared = clues.filter(t => t.length > 1 && !GENERIC_CLUES.has(t) && !/^[\d.]+$/.test(t) && ts.has(t))
+    // Dotted identifiers and their tokenized pieces represent a single clue.
+    const independent = shared.filter(t => !shared.some(other => other !== t && other.includes(t)))
+    const rare = independent.some(t => df.get(t) <= Math.max(1, active.length * 0.12))
+    const grounded = rare && independent.length >= 2
+    const foreign = context.expand && m.scope === 'project' && m.projectId !== projectId
+    const namedMatch = named.length > 1 && named.includes(m.projectId)
+    const eligible = !foreign || namedMatch || grounded || context.across && rare
+    // A long question can split complementary, distinctive terms across several clauses.
+    const threshold = grounded && m.scope === 'project' ? Math.min(0.22, policy.threshold) : policy.threshold
+    return { m, C, P, queryCoverage, grounded, omission: expired ? 'expired' : A < 0.05 ? 'stale' : !eligible || C < threshold ? 'below-threshold' : null }
   }).sort((a, b) => b.P - a.P)
   const selected = []
   let chars = 0, stable = 0
-  for (const row of scored) {
+  let ordered = scored
+  if (context.expand) {
+    if (!context.across) filterCompetingProjects(scored,query,projectId)
+    // Score all candidates on one vocabulary; favor the current project on close matches.
+    const priority = row => row.P * (projectId && row.m.projectId === projectId ? 1.15 : 1)
+    ordered = [...scored].sort((a,b) => priority(b)-priority(a))
+    if (named.length > 1) {
+      const first = new Map()
+      for (const row of ordered) if (!row.omission && named.includes(row.m.projectId) && !first.has(row.m.projectId)) first.set(row.m.projectId,row)
+      ordered = [...new Set([...first.values(),...ordered])]
+    }
+  }
+  for (const row of ordered) {
     if (row.omission) continue
     if (selected.length >= policy.maxItems) { row.omission = 'item-cap'; continue }
     if (STABLE_KINDS.has(row.m.kind) && stable >= policy.stableMax) { row.omission = 'stable-cap'; continue }
