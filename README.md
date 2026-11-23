@@ -90,7 +90,7 @@ node .\scripts\install.mjs --codex 'C:\path\to\codex.exe' --home 'C:\path\to\.co
 |---|---|
 | SessionStart | 注入固定全局偏好、档案及记忆使用约束 |
 | UserPromptSubmit | 归档真实用户提示，按问题与项目检索相关事实及原文证据 |
-| Stop | 静默归档正式最终回复，不追加审阅指令，不触发额外回复 |
+| Stop | 归档正式回复并将项目成果提取任务写入本地队列，保留来源、报告时间和历史版本 |
 
 持久事实由 agent 在处理正常任务时通过工具提取和保存。**静默归档不等于语义提取**，不保证所有值得记住的内容都会成为结构化事实，也不会自动导入安装前的全部聊天。
 
@@ -199,3 +199,13 @@ powershell -NoProfile -File .\scripts\package.ps1 -Destination '..\Codex-Memory-
 ## 许可与来源
 
 [MIT License](LICENSE)，Copyright (c) 2026 Speraymer。共享代码及词典的上游声明见 [NOTICE.md](NOTICE.md)、[licenses/DSH-UPSTREAM-NOTICE.md](licenses/DSH-UPSTREAM-NOTICE.md) 和 [词典-来源.txt](词典-来源.txt)。本仓库不包含作者的个人记忆库、聊天历史或凭据。
+
+## 核查项目记忆
+
+在仓库目录运行以下命令，可只读预览指定对话的提取结果和宿主原文缺口。将 THREAD_ID 替换为实际对话 ID。确认范围后，加 `--apply` 可执行对应操作。
+
+```powershell
+node ./plugins/global-memory/runtime/cli.mjs replay --thread THREAD_ID
+node ./plugins/global-memory/runtime/cli.mjs recover-thread THREAD_ID
+node ./plugins/global-memory/runtime/cli.mjs extraction-status
+```

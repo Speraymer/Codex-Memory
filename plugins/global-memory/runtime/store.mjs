@@ -22,18 +22,21 @@ export function canonicalPath(value) {
 }
 
 export class MemoryStore {
-  constructor(dataDir = defaultDataDir()) {
-    mkdirSync(dataDir, { recursive: true })
+  constructor(dataDir = defaultDataDir(), {readOnly=false} = {}) {
+    if (!readOnly) mkdirSync(dataDir, { recursive: true })
     this.path = join(dataDir, 'memory.sqlite')
-    this.db = new DatabaseSync(this.path)
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=10000;
+    this.db = new DatabaseSync(this.path,{readOnly})
+    if (readOnly) return
+    this.db.exec(`PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS evidence (id TEXT PRIMARY KEY, thread_id TEXT, message_id TEXT, role TEXT, at TEXT, project_id TEXT, text TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS evidence_thread ON evidence(thread_id,at);
       CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, before_json TEXT, after_json TEXT);
       CREATE TABLE IF NOT EXISTS reviews (thread_id TEXT PRIMARY KEY, snapshot_hash TEXT, reviewed_at TEXT, detail TEXT);
       CREATE TABLE IF NOT EXISTS checkpoints (session_id TEXT PRIMARY KEY, prompt_id TEXT, reviewed_at TEXT, detail TEXT);
-      CREATE TABLE IF NOT EXISTS turns (session_id TEXT PRIMARY KEY, prompt_id TEXT, prompt_hash TEXT, project_id TEXT, at TEXT, block_count INTEGER DEFAULT 0);`)
+      CREATE TABLE IF NOT EXISTS turns (session_id TEXT PRIMARY KEY, prompt_id TEXT, prompt_hash TEXT, project_id TEXT, at TEXT, block_count INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS extraction_jobs (evidence_id TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '');
+      CREATE INDEX IF NOT EXISTS extraction_ready ON extraction_jobs(status,next_at);`)
     if (!this.get('store')) this.put('store', blankStore())
     if (!this.get('projects')) this.put('projects', [])
   }
@@ -55,7 +58,8 @@ export class MemoryStore {
     }catch(error){this.db.exec('ROLLBACK');throw error}
   }
   transaction(action, fn) {
-    this.db.exec('BEGIN IMMEDIATE')
+    const nested = this.db.isTransaction
+    this.db.exec(nested ? 'SAVEPOINT memory_change' : 'BEGIN IMMEDIATE')
     try {
       const before = this.get('store'), store = structuredClone(before)
       const result = fn(store)
@@ -63,8 +67,8 @@ export class MemoryStore {
         this.put('store', store)
         this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(), new Date().toISOString(), action, JSON.stringify(before), JSON.stringify(store))
       }
-      this.db.exec('COMMIT'); return result
-    } catch (error) { this.db.exec('ROLLBACK'); throw error }
+      this.db.exec(nested ? 'RELEASE memory_change' : 'COMMIT'); return result
+    } catch (error) { this.db.exec(nested ? 'ROLLBACK TO memory_change; RELEASE memory_change' : 'ROLLBACK'); throw error }
   }
   projectFor(cwd = '') {
     const path = canonicalPath(cwd)
@@ -93,6 +97,8 @@ export class MemoryStore {
     const id = input.id || `${input.thread_id}:${input.message_id}`
     const text = redact(input.text)
     const data = { id,thread_id:input.thread_id,message_id:input.message_id,turn_id:input.turn_id||null,timestamp:input.timestamp,timestamp_ms:Date.parse(input.timestamp),role:input.role,source_kind:input.source_kind||input.role,project_id:input.project_id||null,project_ids:[...new Set(input.project_ids||[input.project_id].filter(Boolean))],text,raw_text_sha256:input.raw_text_sha256||digest(input.text) }
+    if (typeof input.confirmed_root==='boolean') data.confirmed_root=input.confirmed_root
+    if (input.late_stop) data.late_stop=true
     this.db.prepare('INSERT OR IGNORE INTO evidence VALUES (?,?,?,?,?,?,?,?)').run(id,input.thread_id,input.message_id,input.role,new Date(input.timestamp).toISOString(),input.project_id || null,text,JSON.stringify(data))
     return id
   }

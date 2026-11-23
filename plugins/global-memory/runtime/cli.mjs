@@ -2,12 +2,24 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { MemoryStore } from './store.mjs'
+import { replay } from './extraction.mjs'
+import { recoverThread } from './history.mjs'
 
 const [command,...args]=process.argv.slice(2)
-const store=new MemoryStore()
+const store=new MemoryStore(undefined,{readOnly:['replay','recover-thread'].includes(command) && !args.includes('--apply')})
 try {
   let result
   if(command==='status') result=store.status()
+  else if(command==='extraction-status') result=store.db.prepare('SELECT status,reason,count(*) AS count FROM extraction_jobs GROUP BY status,reason').all()
+  else if(command==='recover-thread') {
+    if(!args[0] || args.length>2 || args[1] && args[1]!=='--apply') throw new Error('recover-thread ID [--apply]')
+    result=recoverThread(store,args[0],{apply:args[1]==='--apply'})
+  }
+  else if(command==='replay') {
+    const [flag,value,mode]=args
+    if(!['--thread','--since'].includes(flag)||!value||mode&&mode!=='--apply'||args.length>3) throw new Error('replay (--thread ID | --since ISO) [--apply]')
+    result=replay(store,{[flag.slice(2)]:value,apply:mode==='--apply'})
+  }
   else if(command==='search') result=store.search(args[0]||'',{projectId:args[1]})
   else if(command==='evidence') result=store.searchEvidence(args[0]||'',{threadId:args[1],limit:20})
   else if(command==='configure-projects') {
@@ -25,7 +37,7 @@ try {
         const projectId=store.projectFor(thread.cwd)
         for(const message of thread.messages||[]) {
           if(message.duplicate_source) continue
-          store.addEvidence({...message,source_kind:message.role==='user'?'user':'assistant',project_id:projectId});count++
+          store.addEvidence({...message,confirmed_root:thread.kind==='root_conversation',source_kind:message.role==='user'?'user':'assistant',project_id:projectId});count++
         }
         threads++
       }
@@ -39,6 +51,6 @@ try {
   } else if(command==='export') {
     const data={version:1,exportedAt:new Date().toISOString(),store:store.get('store'),projects:store.get('projects'),status:store.status()}
     writeFileSync(args[0],JSON.stringify(data,null,2));result={ok:true,path:args[0]}
-  } else throw new Error('Commands: status, search, evidence, configure-projects, import-evidence, import-reviewed, export')
+  } else throw new Error('Commands: status, search, evidence, extraction-status, recover-thread, replay, configure-projects, import-evidence, import-reviewed, export')
   console.log(JSON.stringify(result,null,2))
 } finally {store.close()}

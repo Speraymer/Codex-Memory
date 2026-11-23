@@ -24,7 +24,7 @@ $mcp.mcpServers.global_memory.command = 'node'
 $mcp.mcpServers.global_memory.args = @('${PLUGIN_ROOT}/runtime/server.mjs')
 [IO.File]::WriteAllText($mcpPath, ($mcp | ConvertTo-Json -Depth 10) + [Environment]::NewLine, (New-Object Text.UTF8Encoding($false)))
 New-Item -ItemType Directory -Path (Join-Path $pluginStaging 'runtime') -Force | Out-Null
-foreach ($name in @('core.mjs','source.mjs','store.mjs','server.mjs','hook.mjs','cli.mjs','词典.txt','词频.txt')) {
+foreach ($name in @('core.mjs','source.mjs','store.mjs','server.mjs','hook.mjs','cli.mjs','extraction.mjs','history.mjs','词典.txt','词频.txt')) {
     Copy-Item -LiteralPath (Join-Path $packageRoot ($pluginRelative + '/runtime/' + $name)) -Destination (Join-Path $pluginStaging ('runtime/' + $name))
 }
 New-Item -ItemType Directory -Path (Join-Path $staging 'test') -Force | Out-Null

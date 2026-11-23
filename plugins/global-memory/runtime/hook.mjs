@@ -1,4 +1,5 @@
 import { MemoryStore, redact } from './store.mjs'
+import { atomic, drain, enqueue } from './extraction.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,9 +18,12 @@ try {
   if(event==='UserPromptSubmit' && sessionId && typeof input.prompt==='string') {
     const prompt=redact(input.prompt), at=new Date().toISOString()
     const messageId=input.message_id || input.turn_id || `prompt-${randomUUID()}`
-    promptId=store.addEvidence({thread_id:sessionId,message_id:messageId,turn_id:input.turn_id||messageId,timestamp:at,role:'user',source_kind:'user',project_id:projectId,text:prompt})
-    const hash=createHash('sha256').update(prompt).digest('hex')
-    store.db.prepare('INSERT INTO turns VALUES (?,?,?,?,?,0) ON CONFLICT(session_id) DO UPDATE SET prompt_id=excluded.prompt_id,prompt_hash=excluded.prompt_hash,project_id=excluded.project_id,at=excluded.at,block_count=0').run(sessionId,promptId,hash,projectId,at)
+    atomic(store.db,()=>{
+      promptId=store.addEvidence({thread_id:sessionId,message_id:messageId,turn_id:input.turn_id||messageId,timestamp:at,role:'user',source_kind:'user',project_id:projectId,text:prompt})
+      const hash=createHash('sha256').update(prompt).digest('hex')
+      const capturedAt=store.db.prepare('SELECT at FROM evidence WHERE id=?').get(promptId).at
+      store.db.prepare('INSERT INTO turns VALUES (?,?,?,?,?,0) ON CONFLICT(session_id) DO UPDATE SET prompt_id=excluded.prompt_id,prompt_hash=excluded.prompt_hash,project_id=excluded.project_id,at=excluded.at,block_count=0 WHERE turns.prompt_id!=excluded.prompt_id AND turns.at<=excluded.at').run(sessionId,promptId,hash,projectId,capturedAt)
+    })
     const selected=store.search(prompt,{cwd:input.cwd||process.cwd(),limit:6})
     if(selected.length) context+='\n相关记忆：\n'+selected.map(m=>JSON.stringify(m)).join('\n')
     if(selected.some(m=>m.crossProject)) context+='\n跨项目检索结果按各条 projectId 归属，仅用作对应项目的历史线索。'
@@ -40,19 +44,25 @@ try {
       '需要历史时使用global_memory的memory_search / memory_evidence。来源不够时查原文，无法确定就保留不确定性。',
       '项目未知时先用memory_project_list查登记；确属新项目才用memory_project_register登记明确名称与固定根目录。普通聊天的临时目录不能当项目根。',
       '明确长期偏好、纠正、重要决定、工程事件及验证边界值得保存；临时命令、原始凭据、系统通知、内部分析、引用材料不作为用户事实。用memory_remember保存有证据的原子事实，工程事件带真实时间。不要把尚未发生的完成情况提前保存。',
-      '处理任务时按需保存明确且有未来复用价值的事实。Stop仅静默归档正式回复，不追加审阅指令，不要求逐轮检查点。相关历史原文可在后续问题中检索并据实整理；归档不等于已提取长期事实。记忆动作不需要另发回复。',
+      '处理任务时按需保存有依据的事实。Stop 静默归档正式回复，自动提取能确认项目归属的明确成果，保留助手报告的证据等级。其他事实可按需整理，记忆动作不需要另发回复。',
       pinned.length?'明确的全局偏好与档案：\n'+pinned.map(m=>`- ${m.text} [${m.id}]`).join('\n'):''
     ].filter(Boolean).join('\n'):''
+    if(event==='SessionStart') drain(store)
     console.log(JSON.stringify({hookSpecificOutput:{hookEventName:event,additionalContext:header+context}}))
   } else if(event==='Stop' && sessionId) {
-    const turn=store.db.prepare('SELECT * FROM turns WHERE session_id=?').get(sessionId)
     const answer=input.last_assistant_message
-    const newFinal=turn && turn.block_count===0 && typeof answer==='string' && answer.trim()
-    if(newFinal) {
-      store.addEvidence({thread_id:sessionId,message_id:`final-${createHash('sha256').update(turn.prompt_id+answer).digest('hex').slice(0,24)}`,turn_id:turn.prompt_id,timestamp:new Date().toISOString(),role:'assistant_final',source_kind:'assistant',project_id:turn.project_id,text:answer})
-      // Retain the legacy column as the per-turn capture flag; Stop never blocks.
-      store.db.prepare('UPDATE turns SET block_count=1 WHERE session_id=?').run(sessionId)
-    }
+    if(typeof answer==='string' && answer.trim()) atomic(store.db,()=>{
+      const current=store.db.prepare('SELECT * FROM turns WHERE session_id=?').get(sessionId)
+      const prompt=input.turn_id
+        ? store.db.prepare("SELECT id, project_id FROM evidence WHERE thread_id=? AND role='user' AND json_extract(data,'$.turn_id')=? ORDER BY at DESC LIMIT 1").get(sessionId,input.turn_id)
+        : current && {id:current.prompt_id,project_id:current.project_id}
+      if(!prompt || current?.prompt_id===prompt.id && current.block_count) return
+      if(store.db.prepare("SELECT 1 FROM evidence WHERE thread_id=? AND role='assistant_final' AND json_extract(data,'$.turn_id')=?").get(sessionId,prompt.id)) return
+      const id=store.addEvidence({thread_id:sessionId,message_id:`final-${createHash('sha256').update(prompt.id+answer).digest('hex').slice(0,24)}`,turn_id:prompt.id,timestamp:new Date().toISOString(),role:'assistant_final',source_kind:'assistant',project_id:prompt.project_id,text:answer,confirmed_root:true,late_stop:current?.prompt_id!==prompt.id})
+      enqueue(store,id)
+      store.db.prepare('UPDATE turns SET block_count=1 WHERE session_id=? AND prompt_id=?').run(sessionId,prompt.id)
+    })
+    drain(store)
     console.log('{}')
   } else console.log('{}')
 } catch(error) {
