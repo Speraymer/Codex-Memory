@@ -200,6 +200,10 @@ powershell -NoProfile -File .\scripts\package.ps1 -Destination '..\Codex-Memory-
 
 [MIT License](LICENSE)，Copyright (c) 2026 Speraymer。共享代码及词典的上游声明见 [NOTICE.md](NOTICE.md)、[licenses/DSH-UPSTREAM-NOTICE.md](licenses/DSH-UPSTREAM-NOTICE.md) 和 [词典-来源.txt](词典-来源.txt)。本仓库不包含作者的个人记忆库、聊天历史或凭据。
 
+## 自动登记新项目
+
+在普通聊天里直接说“帮我做一个校园器材借还网站”，插件可从开发请求中识别项目，登记名称并保留对应用户消息的证据 ID。后续明确指向该项目的追问沿用同一归属；在其他聊天再次使用同名项目时复用已有登记。没有固定目录的项目只按名称登记。需要结合多轮语义判断时，Codex 可在正常对话中主动使用登记工具。已入库的项目成果会供本地档案馆读取。
+
 ## 核查项目记忆
 
 在仓库目录运行以下命令，可只读预览指定对话的提取结果和宿主原文缺口。将 THREAD_ID 替换为实际对话 ID。确认范围后，加 `--apply` 可执行对应操作。

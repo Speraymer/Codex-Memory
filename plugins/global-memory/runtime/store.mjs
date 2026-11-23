@@ -43,7 +43,7 @@ export class MemoryStore {
   close() { this.db.close() }
   get(key) { const row = this.db.prepare('SELECT value FROM kv WHERE key=?').get(key); return row ? JSON.parse(row.value) : null }
   put(key, value) { this.db.prepare('INSERT INTO kv VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value)) }
-  registerProject(project) {
+  registerProject(project,{evidenceId}={}) {
     if(!project || !/^[a-z0-9][a-z0-9._-]{1,79}$/.test(project.id||''))throw new Error('项目ID应为2至80位小写字母、数字、点、横线或下划线')
     if(JSON.stringify(project)!==redact(JSON.stringify(project)))throw new Error('项目配置不能包含凭据')
     if(!Array.isArray(project.roots)||!Array.isArray(project.aliases)||project.roots.length>12||project.aliases.length>16)throw new Error('项目需提供roots和aliases列表')
@@ -51,11 +51,14 @@ export class MemoryStore {
     if(project.aliases.some(a=>['项目','软件','学校','同学','工作区','代码','任务'].includes(a.trim())))throw new Error('不能用泛称作为项目别名')
     for(const root of project.roots)if(typeof root!=='string'||!isAbsolute(root)||canonicalPath(root)===canonicalPath(parse(root).root)||!statSync(root).isDirectory())throw new Error('项目根目录必须是存在的明确目录，不能是整个磁盘')
     const row={id:project.id,name:String(project.name||project.id).slice(0,100),roots:[...new Set(project.roots.map(canonicalPath))],aliases:[...new Set(project.aliases)]}
-    this.db.exec('BEGIN IMMEDIATE')
+    const nested=this.db.isTransaction
+    this.db.exec(nested?'SAVEPOINT project_registration':'BEGIN IMMEDIATE')
     try {
       const before=this.get('projects'),after=before.filter(p=>p.id!==row.id).concat(row)
-      this.put('projects',after);this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(),new Date().toISOString(),'project-register',JSON.stringify(before),JSON.stringify(after));this.db.exec('COMMIT');return row
-    }catch(error){this.db.exec('ROLLBACK');throw error}
+      const source=evidenceId || before.find(p=>p.id===row.id)?.discoveryEvidenceId
+      if(source) row.discoveryEvidenceId=source
+      this.put('projects',after);this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(),new Date().toISOString(),'project-register',JSON.stringify(before),JSON.stringify(after));this.db.exec(nested?'RELEASE project_registration':'COMMIT');return row
+    }catch(error){this.db.exec(nested?'ROLLBACK TO project_registration; RELEASE project_registration':'ROLLBACK');throw error}
   }
   transaction(action, fn) {
     const nested = this.db.isTransaction
