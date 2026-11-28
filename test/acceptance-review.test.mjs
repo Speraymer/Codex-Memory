@@ -93,11 +93,13 @@ test('acceptance: fixed profile loads at session start, later prompts include re
  const dir=resolve(s.path,'..'),input={hook_event_name:'UserPromptSubmit',session_id:'archive',prompt:'板卡串口检查',cwd:scratch}
  const start=runHook(dir,{...input,hook_event_name:'SessionStart'})
  assert.match(start.hookSpecificOutput.additionalContext,/明确的全局偏好与档案/)
+ assert.match(start.hookSpecificOutput.additionalContext,/首批查询.*已明确的项目名、任务或交付物/)
  runHook(dir,input)
  runHook(dir,{hook_event_name:'Stop',session_id:'archive',last_assistant_message:'板卡串口检查通过，输出正确。'})
  const result=runHook(dir,{...input,session_id:'fresh-chat'})
  const context=result.hookSpecificOutput.additionalContext
  assert.ok(!context.includes('明确的全局偏好与档案'))
+ assert.ok(!context.includes('首批查询'))
  assert.ok(!context.includes('memory_checkpoint'))
  assert.match(context,/板卡串口检查通过/)
  assert.match(context,/assistant_final/)
