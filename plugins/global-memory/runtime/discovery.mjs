@@ -41,6 +41,11 @@ export function scopePrompt(store,{prompt,cwd,sessionId,evidenceId}) {
   if (existing) return existing.project_id
   const named=store.namedProjects(prompt)
   const known=store.projectForQuery(prompt,cwd)
+  const previous=store.db.prepare('SELECT project_id,prompt_id FROM turns WHERE session_id=?').get(sessionId)
+  const previousProject=store.get('projects').find(p=>p.id===previous?.project_id && !p.system)
+  // A project used as a contrast is not the subject of the current task.
+  const contrasted=/^(?:不只是|不仅是|不只|不局限于|并非只是|不是只)/.test(prompt.trim())
+  if (contrasted && named.length===1) return previousProject?.id && previousProject.id!==named[0] ? previousProject.id : null
   const name=identifyProject(prompt)
   if (name && named.length<=1) {
     const projects=store.get('projects')
@@ -53,12 +58,13 @@ export function scopePrompt(store,{prompt,cwd,sessionId,evidenceId}) {
       return store.registerProject({id,name,aliases:[name],roots:[]},{evidenceId}).id
     }
   }
-  if (known || named.length || ambiguous.test(prompt) || isSystemText(prompt)) return known
+  if (known || named.length || isSystemText(prompt)) return known
   if (/[「“《"]|换个|另一个|别的项目|换个话题/.test(prompt)) return null
-  const previous=store.db.prepare('SELECT project_id,prompt_id FROM turns WHERE session_id=?').get(sessionId)
-  const project=store.get('projects').find(p=>p.id===previous?.project_id && p.discoveryEvidenceId)
+  const project=previousProject
   if (!project) return null
-  if (/^(?:(?:请|帮我)?(?:继续|接着)(?:[，。！\s]|把|改|优化|完善|加|修|$)|(?:再|顺便)?(?:把|给)(?:它|这个项目|这个网站|这个工具)|(?:这个项目|这个网站|这个工具|它)(?:的|还|要|需要))/.test(prompt.trim())) return project.id
+  const followup=/^(?:(?:请|帮我)?(?:继续|接着)(?:[，。！\s]|把|改|优化|完善|加|修|$)|(?:再|顺便)?(?:把|给)(?:它|这个项目|这个网站|这个工具)|(?:这个项目|这个网站|这个工具|它)(?:的|还|要|需要)|(?:那|这)(?:两|几|些|个|次|条|个项目)|再看看)/.test(prompt.trim())
+  if (followup) return project.id
+  if (ambiguous.test(prompt)) return null
   const feature=/^(?:请|帮我)?(?:再)?把([^，。,\s]{2,16}?)(?:改成|改为|换成|放到|移到|调成)/.exec(prompt.trim())?.[1]
   if (!feature) return null
   const last=store.db.prepare("SELECT id,text FROM evidence WHERE thread_id=? AND project_id=? AND (id=? OR json_extract(data,'$.turn_id')=?)").all(sessionId,project.id,previous.prompt_id,previous.prompt_id)

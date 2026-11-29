@@ -17,7 +17,7 @@ try {
   }
   else if(command==='replay') {
     const [flag,value,mode]=args
-    if(!['--thread','--since'].includes(flag)||!value||mode&&mode!=='--apply'||args.length>3) throw new Error('replay (--thread ID | --since ISO) [--apply]')
+    if(!['--thread','--since','--id'].includes(flag)||!value||mode&&mode!=='--apply'||args.length>3) throw new Error('replay (--thread ID | --since ISO | --id evidence ID) [--apply]')
     result=replay(store,{[flag.slice(2)]:value,apply:mode==='--apply'})
   }
   else if(command==='search') result=store.search(args[0]||'',{projectId:args[1]})

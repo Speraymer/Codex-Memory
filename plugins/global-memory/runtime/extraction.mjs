@@ -28,6 +28,7 @@ function pairedPrompt(store, final) {
 
 function projectForReport(store, final, prompt, lead) {
   const named = store.namedProjects(prompt.text)
+  if (/^(?:不只是|不仅是|不只|不局限于|并非只是|不是只)/.test(prompt.text.trim()) && named.length===1 && prompt.project_id===named[0]) return null
   const reported = store.namedProjects(lead)
   const scopes = new Set([...named, ...reported, ...(final.project_ids || []), final.project_id, prompt.project_id].filter(Boolean))
   if (scopes.size !== 1) return null
@@ -42,6 +43,9 @@ function projectForReport(store, final, prompt, lead) {
     const anchors = new Set([...store.namedProjects(row.text), row.project_id].filter(Boolean))
     if (anchors.size) return anchors.size === 1 && anchors.has(project) ? project : null
   }
+  // A completed report that names its subject can establish a scope when no
+  // user turn in this thread points to a different registered project.
+  if (reported.length===1 && outcome.test(lead) && !uncertain.test(lead)) return project
   return null
 }
 
@@ -126,17 +130,31 @@ export function assess(store, id) {
   const lead = plain(final.text).split('\n')[0]
   const projectId = projectForReport(store, final, prompt, lead)
   const project = store.get('projects').find(p=>p.id===projectId)
-  if (!project) return {status:'review',reason:'project-unresolved'}
+  const unassigned = data.memories.find(m=>m.projectId==='unassigned' && m.evidenceIds?.includes(id))
+  if (project && unassigned) return {status:'reclassify',projectId,memoryId:unassigned.id}
+  if (!project && unassigned) return {status:'linked',projectId:'unassigned'}
   const linked = data.memories.filter(m=>m.projectId===projectId && m.evidenceIds?.includes(id))
-  const release = releaseOf(lead, project)
+  const release = project ? releaseOf(lead, project) : null
   if (linked.length && !release) return {status:'linked',projectId}
   const text = candidateText(final.text)
-  if (!text) return {status:'review',reason:'no-clear-outcome',projectId}
+  if (!text) return {status:'review',reason:project?'no-clear-outcome':'project-unresolved',projectId}
   const rawLead=final.text.trim().split('\n')[0]
   const quote=rawLead.split(/!?\[[^\]\n]*\]\((?:<[^>\n]+>|[^()\s]+)\)/).map(part=>part.trim())
     .filter(part=>part.length>=4 && part.length<=480 && !unsafe.test(part) && !hasSecrets(part))
     .sort((a,b)=>b.length-a.length)[0]
   if (!quote) return {status:'review',reason:'no-safe-quote',projectId}
+  if (!project) {
+    // A review queue can contain ordinary answers. Keep only self-contained
+    // outcomes with a concrete subject in the searchable holding cabinet.
+    const promptProjects=store.namedProjects(prompt.text), reportProjects=store.namedProjects(lead)
+    if (promptProjects.length || reportProjects.length || store.namedProjects(final.text).length || /比较|对比|换个话题/.test(prompt.text)) return {status:'review',reason:'project-unresolved'}
+    const holdingText=lead.match(/^[^。！？!?]{12,220}[。！？!?]/)?.[0]?.trim()
+    const holdingQuote=rawLead.split(/!?\[[^\]\n]*\]\((?:<[^>\n]+>|[^()\s]+)\)/)[0].trim()
+    if (!holdingText || !/(?:插件|项目|应用|程序|网站|系统|平台|服务|数据库|接口|界面|页面|脚本|仓库|功能|报告|实验|音频|模型|前端|转换器|主题|文档|课件|笔记|课程|[A-Z][A-Za-z-]{3,})/.test(holdingText) || holdingQuote.length<4 || holdingQuote.length>480 || unsafe.test(holdingQuote) || hasSecrets(holdingQuote)) return {status:'review',reason:'project-unresolved'}
+    return {status:'candidate',projectId:'unassigned',fact:{scope:'project',projectId:'unassigned',kind:'event',subject:'shared',text:holdingText,
+      evidenceIds:[id],quotes:[holdingQuote],eventAt:final.timestamp,evidenceStatus:'assistant_reported',confidence:'low',
+      uncertainty:'项目归属未确认',tags:['待归类','项目结果报告']}}
+  }
   if (!release && versionPattern.test(lead)) return {status:'review',reason:'version-subject-unresolved',projectId}
   const identity = release ? knownReleaseKey(store, [...data.memories,...data.deleted], project, release) : {subject:'shared'}
   if (!identity) return {status:'review',reason:'conflicting-version-keys',projectId}
@@ -163,8 +181,11 @@ function processJob(store, id, now, importMode=false) {
       if (fact) {
         store.saveMany([fact],{importMode})
         decision.status='saved'
+      } else if (decision.status==='reclassify') {
+        store.moveUnassignedMemory(decision.memoryId,decision.projectId,{inferred:true})
+        decision.status='reclassified'
       }
-      if (decision.projectId) store.db.prepare("UPDATE evidence SET project_id=?,data=json_set(data,'$.project_id',?,'$.project_ids',json_array(?)) WHERE id=? AND project_id IS NULL AND coalesce(json_array_length(data,'$.project_ids'),0)=0").run(decision.projectId,decision.projectId,decision.projectId,id)
+      if (decision.projectId && decision.projectId!=='unassigned') store.db.prepare("UPDATE evidence SET project_id=?,data=json_set(data,'$.project_id',?,'$.project_ids',json_array(?)) WHERE id=? AND project_id IS NULL AND coalesce(json_array_length(data,'$.project_ids'),0)=0").run(decision.projectId,decision.projectId,decision.projectId,id)
       store.db.prepare('UPDATE extraction_jobs SET status=?,reason=?,attempts=attempts+1 WHERE evidence_id=?').run(decision.status,decision.reason||'',id)
       return decision
     })
@@ -182,10 +203,10 @@ export function drain(store, limit=2, now=Date.now()) {
   return rows.map(row=>processJob(store,row.evidence_id,now))
 }
 
-export function replay(store,{thread,since,apply=false}) {
-  if (Boolean(thread) === Boolean(since) || (since && !Number.isFinite(Date.parse(since)))) throw new Error('Specify one --thread ID or --since ISO date')
-  const where = thread ? 'thread_id=?' : 'at>=?'
-  const rows = store.db.prepare("SELECT id,thread_id FROM evidence WHERE role='assistant_final' AND "+where+' ORDER BY at,id').all(thread || new Date(since).toISOString())
+export function replay(store,{thread,since,id,apply=false}) {
+  if ([thread,since,id].filter(Boolean).length!==1 || since && !Number.isFinite(Date.parse(since))) throw new Error('Specify one --thread ID, --since ISO date or --id evidence ID')
+  const where = id ? 'id=?' : thread ? 'thread_id=?' : 'at>=?'
+  const rows = store.db.prepare("SELECT id,thread_id FROM evidence WHERE role='assistant_final' AND "+where+' ORDER BY at,id').all(id || thread || new Date(since).toISOString())
   const counts={}, results=[]
   for (const row of rows) {
     let decision

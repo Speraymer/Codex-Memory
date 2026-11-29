@@ -89,10 +89,44 @@ test('ambiguous projects, topic switches, plans, foreign dependency versions, an
     archived(store,5,'升级实验便签','实验便签 2.3.5 预计已安装。'),
     archived(store,6,'升级实验便签','外部工具 1.0.2 已安装。'),
     archived(store,7,'换个话题','同步设置已经更新。')
-  ]) assert.equal(assess(store,id).status,'review')
+  ]) assert.equal(assess(store,id).status,'review',id)
   const u=store.addEvidence({thread_id:'fork',message_id:'usr',role:'user',timestamp:'2026-11-19',text:'实验便签'})
   const f=store.addEvidence({thread_id:'fork',message_id:'final-'+'a'.repeat(24),turn_id:u,role:'assistant_final',timestamp:'2026-11-19',text:report(9),confirmed_root:false})
   assert.equal(assess(store,f).reason,'unconfirmed-source')
+}))
+
+test('unscoped concrete result stays searchable in a holding cabinet and moves after project registration',()=>fixture(store=>{
+  const id=archived(store,1,'继续完成上面的工作','星云插件的导出功能已实现，跨设备结果校验已通过。')
+  const decision=assess(store,id)
+  assert.equal(decision.status,'candidate')
+  assert.equal(decision.projectId,'unassigned')
+  assert.deepEqual(replay(store,{id}).counts,{candidate:1})
+  enqueue(store,id)
+  assert.equal(drain(store)[0].status,'saved')
+  const held=store.get('store').memories[0]
+  assert.equal(held.projectId,'unassigned')
+  assert.ok(store.get('projects').some(p=>p.id==='unassigned' && p.name==='待归类'))
+  assert.equal(store.search('星云插件导出功能跨设备',{projectId:'notes'})[0]?.id,held.id)
+  store.registerProject({id:'nebula',name:'星云插件',roots:[],aliases:['星云插件']})
+  assert.equal(drain(store)[0].status,'reclassified')
+  assert.equal(store.get('store').memories.length,1)
+  assert.equal(store.get('store').memories[0].id,held.id)
+  assert.equal(store.get('store').memories[0].projectId,'nebula')
+  assert.equal(store.search('星云插件导出功能',{projectId:'unassigned'}).some(m=>m.id===held.id),false)
+}))
+
+test('manual reclassification requires project evidence and keeps the same memory',()=>fixture(store=>{
+  const id=archived(store,1,'继续开发','星云插件的导出功能已实现，跨设备结果校验已通过。')
+  enqueue(store,id);drain(store)
+  const memory=store.get('store').memories[0]
+  store.registerProject({id:'nebula',name:'星云插件',roots:[],aliases:['星云插件']})
+  const unrelated=store.addEvidence({thread_id:'chat',message_id:'other',role:'user',timestamp:'2026-11-20',text:'继续' })
+  assert.throws(()=>store.moveUnassignedMemory(memory.id,'nebula',{evidenceIds:[unrelated]}),/原话证据/)
+  const named=store.addEvidence({thread_id:'chat',message_id:'named',role:'user',timestamp:'2026-11-20',text:'这个项目叫星云插件。'})
+  assert.deepEqual(store.moveUnassignedMemory(memory.id,'nebula',{evidenceIds:[named]}),{ok:true,id:memory.id,projectId:'nebula'})
+  assert.equal(store.get('store').memories[0].id,memory.id)
+  assert.equal(store.get('store').memories[0].projectId,'nebula')
+  assert.equal(store.get('store').memories[0].at,memory.at)
 }))
 
 test('failed receipt rolls back the fact, retries after backoff and keeps forgotten evidence suppressed',()=>fixture(store=>{

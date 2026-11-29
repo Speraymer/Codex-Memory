@@ -47,7 +47,7 @@ Set-Location .\Codex-Memory
 - 备份配置、本插件缓存、hook 信任材料和注册文件，输出备份清单路径。
 - 给已安装的 MCP 写入当前机器的 Node 和服务端绝对路径；源码中的通用配置在成功或失败后恢复。
 - 信任本插件当前版本的 `SessionStart`、`UserPromptSubmit`、`Stop` 三个 hooks。
-- 仅为本插件的 `memory_remember`、`memory_checkpoint`、`memory_project_register` 配置自动批准。遗忘、恢复以及其他插件的审批策略保持原有设置。
+- 仅为本插件的 `memory_remember`、`memory_checkpoint`、`memory_project_register`、`memory_reclassify` 配置自动批准。遗忘、恢复以及其他插件的审批策略保持原有设置。
 - 验证三个 hooks 的信任和 MCP 工具发现。不改写 `AGENTS.md` 正文，不导入作者数据，不运行模型任务。
 
 用户要求安装本插件时，按宿主的授权规则执行上述必要步骤；不要扩大工具权限或关闭全局审批。安装表示启用用户提示和正式回复的本地归档。
@@ -92,7 +92,9 @@ node .\scripts\install.mjs --codex 'C:\path\to\codex.exe' --home 'C:\path\to\.co
 | UserPromptSubmit | 归档真实用户提示，按问题与项目检索相关事实及原文证据 |
 | Stop | 归档正式回复并将项目成果提取任务写入本地队列，保留来源、报告时间和历史版本 |
 
-持久事实由 agent 在处理正常任务时通过工具提取和保存。**静默归档不等于语义提取**，不保证所有值得记住的内容都会成为结构化事实，也不会自动导入安装前的全部聊天。
+持久事实由 agent 在处理正常任务时通过工具提取和保存；项目归属明确、内容安全且报告已完成成果的正式回复也会由本地规则提取。**静默归档不等于语义提取**，不保证所有值得记住的内容都会成为结构化事实，也不会自动导入安装前的全部聊天。
+
+已登记项目的连续追问可以沿用本会话的项目归属；“不只是某项目”里的对照对象不会抢走当前归属。已能独立说明成果、但项目无法可靠确认的记录进入可检索的「待归类」柜，带原始证据和归属未确认标记。普通答疑、项目冲突与含糊结果仍留待审阅。登记新项目或新别名后，插件会重查柜内记录；证据能唯一指向项目时，原记忆移入项目柜并保留 ID、时间和来源。其余可用 `memory_reclassify` 按原话证据归类。
 
 稳定身份、长期偏好与决定不按时间衰减；事件分别记录发生时间与观察时间。使用同一事实键更新状态会保留历史版本。项目按固定目录和明确别名识别。自动检索优先查当前项目及全局记忆；项目不明、当前匹配较弱或问题涉及多个项目时，按问题内容补查相关项目。补查会核对连续短语、数值与单位，并用独立线索判断项目归属。跨项目结果保留来源 `projectId`，并标记 `crossProject: true`。手动调用 `memory_search` 时可用 `cwd` 提供工作目录，或用 `projectId` 将范围限定为指定项目和全局记忆。召回以词面、实体和事实键为主，不使用向量嵌入；完全不同的说法可能漏检。
 
@@ -113,6 +115,7 @@ node .\scripts\install.mjs --codex 'C:\path\to\codex.exe' --home 'C:\path\to\.co
 | `memory_remember` | 保存有证据的事实，更新同一属性 |
 | `memory_project_list` | 列出已注册的项目范围 |
 | `memory_project_register` | 注册或更新项目根目录及别名 |
+| `memory_reclassify` | 用能指向目标项目的原话，把待归类记忆移到该项目 |
 | `memory_forget` | 软删除指定记忆并阻止自动重建 |
 | `memory_restore` | 恢复指定记录，不覆盖其他现行事实 |
 | `memory_checkpoint` | 记录显式审计检查点 |
@@ -210,6 +213,7 @@ powershell -NoProfile -File .\scripts\package.ps1 -Destination '..\Codex-Memory-
 
 ```powershell
 node ./plugins/global-memory/runtime/cli.mjs replay --thread THREAD_ID
+node ./plugins/global-memory/runtime/cli.mjs replay --id EVIDENCE_ID
 node ./plugins/global-memory/runtime/cli.mjs recover-thread THREAD_ID
 node ./plugins/global-memory/runtime/cli.mjs extraction-status
 ```

@@ -45,6 +45,7 @@ export class MemoryStore {
   put(key, value) { this.db.prepare('INSERT INTO kv VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value)) }
   registerProject(project,{evidenceId}={}) {
     if(!project || !/^[a-z0-9][a-z0-9._-]{1,79}$/.test(project.id||''))throw new Error('项目ID应为2至80位小写字母、数字、点、横线或下划线')
+    if(project.id==='unassigned')throw new Error('待归类是系统收纳区，不能登记为项目')
     if(JSON.stringify(project)!==redact(JSON.stringify(project)))throw new Error('项目配置不能包含凭据')
     if(!Array.isArray(project.roots)||!Array.isArray(project.aliases)||project.roots.length>12||project.aliases.length>16)throw new Error('项目需提供roots和aliases列表')
     if(project.aliases.some(a=>typeof a!=='string'||a.length<2||a.length>80))throw new Error('别名应为明确项目名，2至80字')
@@ -57,8 +58,37 @@ export class MemoryStore {
       const before=this.get('projects'),after=before.filter(p=>p.id!==row.id).concat(row)
       const source=evidenceId || before.find(p=>p.id===row.id)?.discoveryEvidenceId
       if(source) row.discoveryEvidenceId=source
-      this.put('projects',after);this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(),new Date().toISOString(),'project-register',JSON.stringify(before),JSON.stringify(after));this.db.exec(nested?'RELEASE project_registration':'COMMIT');return row
+      this.put('projects',after);this.db.prepare('INSERT INTO audit VALUES (?,?,?,?,?)').run(randomUUID(),new Date().toISOString(),'project-register',JSON.stringify(before),JSON.stringify(after))
+      // A newly named project may resolve facts previously held without a scope.
+      const held=this.get('store').memories.filter(m=>m.projectId==='unassigned').flatMap(m=>m.evidenceIds||[])
+      for(const id of new Set(held)) {
+        this.db.prepare('INSERT OR IGNORE INTO extraction_jobs(evidence_id) VALUES (?)').run(id)
+        this.db.prepare("UPDATE extraction_jobs SET status='pending',next_at=0 WHERE evidence_id=? AND status IN ('saved','linked','review')").run(id)
+      }
+      this.db.exec(nested?'RELEASE project_registration':'COMMIT')
+      return row
     }catch(error){this.db.exec(nested?'ROLLBACK TO project_registration; RELEASE project_registration':'ROLLBACK');throw error}
+  }
+  ensureUnassignedProject() {
+    const projects=this.get('projects')
+    if(projects.some(p=>p.id==='unassigned')) return
+    this.put('projects',[...projects,{id:'unassigned',name:'待归类',roots:[],aliases:[],system:true}])
+  }
+  moveUnassignedMemory(id,projectId,{evidenceIds=[],inferred=false}={}) {
+    const target=this.get('projects').find(p=>p.id===projectId && !p.system)
+    if(!target) throw new Error('目标必须是已登记的真实项目')
+    const support=this.evidence(evidenceIds)
+    if(!inferred && (!support.length || !support.some(e=>this.namedProjects(e.text).includes(projectId) || e.project_id===projectId))) throw new Error('需要能指向目标项目的原话证据')
+    return this.transaction('memory-reclassify',data=>{
+      const memory=data.memories.find(m=>m.id===id && m.projectId==='unassigned' && !m.supersededBy)
+      if(!memory) throw new Error('未找到待归类的现行记忆')
+      if(data.memories.some(m=>m.id!==id && !m.supersededBy && m.projectId===projectId && (m.text===memory.text || memory.factKey && m.factKey===memory.factKey && m.subject===memory.subject))) throw new Error('目标项目已有同一事实，先核对重复记录')
+      memory.projectId=projectId
+      memory.reclassifiedAt=new Date().toISOString()
+      memory.classificationEvidenceIds=[...new Set([...(memory.classificationEvidenceIds||[]),...evidenceIds])]
+      if(memory.uncertainty==='项目归属未确认') delete memory.uncertainty
+      return {ok:true,id,projectId}
+    })
   }
   transaction(action, fn) {
     const nested = this.db.isTransaction
@@ -126,6 +156,7 @@ export class MemoryStore {
     if (!Array.isArray(inputs) || inputs.length>100) throw new Error('一次最多保存100条记忆')
     if (reviewedThreads && (!Array.isArray(reviewedThreads) || reviewedThreads.some(t=>!(typeof t==='string'?t:t?.thread_id)))) throw new Error('审阅记录必须包含有效thread_id')
     return this.transaction(importMode?'history-import':'remember', store => {
+      if(inputs.some(input=>input.scope==='project' && input.projectId==='unassigned')) this.ensureUnassignedProject()
       const results=inputs.map(input => {
       if (!['fact','preference','relationship','commitment','state','event'].includes(input.kind)) throw new Error('无效记忆类型')
       if (!['user','self','relationship','shared','world'].includes(input.subject)) throw new Error('无效记忆主体')

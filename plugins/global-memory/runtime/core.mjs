@@ -388,6 +388,7 @@ export function recall(store, query, now, config = {}, tokenize, speech = new Sp
     if (m.supersededBy || m.deletedAt || (m.needsReview && !context.includeNeedsReview)) return false
     if ((m.scope || 'global') === 'global') return true
     if (m.scope !== 'project' || !m.projectId) return false
+    if (m.projectId === 'unassigned') return true
     if (m.projectId === projectId) return true
     return context.expand && (named.length < 2 || named.includes(m.projectId))
   })
@@ -435,7 +436,9 @@ export function recall(store, query, now, config = {}, tokenize, speech = new Sp
     const grounded = rare && independent.length >= 2
     const foreign = context.expand && m.scope === 'project' && m.projectId !== projectId
     const namedMatch = named.length > 1 && named.includes(m.projectId)
-    const eligible = !foreign || namedMatch || grounded || context.across && rare
+    const eligible = m.projectId === 'unassigned'
+      ? projectId === 'unassigned' || grounded && C >= 0.45
+      : !foreign || namedMatch || grounded || context.across && rare
     // A long question can split complementary, distinctive terms across several clauses.
     const threshold = grounded && m.scope === 'project' ? Math.min(0.22, policy.threshold) : policy.threshold
     return { m, C, P, queryCoverage, grounded, omission: expired ? 'expired' : A < 0.05 ? 'stale' : !eligible || C < threshold ? 'below-threshold' : null }
@@ -470,7 +473,7 @@ export function renderRecall(selected, now = Date.now()) {
   if (!selected.length) return ''
   const lines = selected.map(({ m }) => {
     const subject = { user: '用户', self: '自身经历', relationship: '关系', shared: '共同经历', world: '外部事实' }[m.subject] || '待确认'
-    const scope = m.scope === 'project' ? ` · 项目 ${m.projectId}` : ''
+    const scope = m.projectId === 'unassigned' ? ' · 待归类' : m.scope === 'project' ? ` · 项目 ${m.projectId}` : ''
     const confidence = m.needsReview ? ' · 待核实' : ''
     const source = m.source || m.sources?.at(-1)
     const provenance = source?.messageId ? ` · 来源 ${source.sessionId || m.sourceSessionId || ''}/${source.messageId}` : ''

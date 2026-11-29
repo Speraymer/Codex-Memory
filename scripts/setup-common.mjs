@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 
 export const pluginId = 'global-memory@zhangyusong-local'
 export const marketplace = 'zhangyusong-local'
-export const approvedTools = ['memory_remember', 'memory_checkpoint', 'memory_project_register']
+export const approvedTools = ['memory_remember', 'memory_checkpoint', 'memory_project_register', 'memory_reclassify']
 export const stamp = () => new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8)
 export function canonical(path) {
   let result = realpathSync.native(resolve(path))

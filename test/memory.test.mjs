@@ -119,7 +119,7 @@ test('用户钩子→按需记忆→静默Stop以及跨进程MCP检索',()=>{
     const p=spawnSync(process.execPath,[resolve('plugins/global-memory/runtime/server.mjs')],{input:requests.map(x=>JSON.stringify(x)).join('\n')+'\n',encoding:'utf8',env})
     assert.equal(p.status,0,p.stderr)
     const replies=p.stdout.trim().split('\n').map(x=>JSON.parse(x))
-    assert.equal(replies[1].result.tools.length,8)
+    assert.equal(replies[1].result.tools.length,9)
     assert.match(replies[2].result.content[0].text,/林小明/)
   } finally{db.close()}
 })

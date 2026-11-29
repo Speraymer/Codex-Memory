@@ -41,3 +41,24 @@ test('真实钩子自动登记、保存首轮与追问成果、跨聊天复用�
     assert.equal(s.db.prepare("SELECT project_id FROM turns WHERE session_id='chat'").get().project_id,null)
   } finally{s.close()}
 })
+
+test('已登记项目的连续追问沿用归属，对照提及别的项目不会抢走归属',()=>{
+  mkdirSync('test-results',{recursive:true})
+  const dir=mkdtempSync(resolve('test-results','project-followup-'))
+  const s=new MemoryStore(dir)
+  s.put('projects',[{id:'memory',name:'全局记忆插件',roots:[],aliases:['全局记忆插件']},{id:'notes',name:'桌面便签',roots:[],aliases:['桌面便签']}])
+  const hook=(turn,prompt)=>{
+    const r=spawnSync(process.execPath,[resolve('plugins/global-memory/runtime/hook.mjs')],{encoding:'utf8',env:{...process.env,GLOBAL_MEMORY_HOME:dir},input:JSON.stringify({session_id:'chat',hook_event_name:'UserPromptSubmit',turn_id:turn,cwd:dir,prompt})})
+    assert.equal(r.status,0,r.stderr)
+    return s.db.prepare("SELECT project_id FROM evidence WHERE thread_id='chat' AND message_id=?").get(turn).project_id
+  }
+  try {
+    assert.equal(hook('one','改一下我的全局记忆插件，项目内优先检索。'),'memory')
+    assert.equal(hook('two','那两条串项目的具体原因是什么？'),'memory')
+    assert.equal(hook('three','再看看剩下的四条。'),'memory')
+    assert.equal(hook('four','不只是桌面便签，整个插件逻辑都修了吗？'),'memory')
+    assert.equal(hook('five','帮我解释热力学定律。'),null)
+    assert.equal(hook('six','继续'),null)
+    assert.equal(hook('seven','不只是桌面便签，以后别的项目呢？'),null)
+  } finally {s.close()}
+})

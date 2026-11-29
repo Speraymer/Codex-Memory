@@ -46,6 +46,13 @@ try {
     // 本地同版本包也必须重建缓存，随后按宿主读到的当前内容重新签信任。
     archiveCurrent(cache, archive, 'replaced-cache')
     const env = { ...process.env, CODEX_HOME: home }
+    const sources = JSON.parse(cli(codex, ['plugin', 'marketplace', 'list', '--json'], { env, cwd: root })).marketplaces || []
+    const existing = sources.find(source => source.name === marketplace)
+    if (existing && canonical(existing.root) !== root) {
+      // Codex rejects adding an existing marketplace name from a new source.
+      // The pre-install backup includes config.toml, which records the old source.
+      cli(codex, ['plugin', 'marketplace', 'remove', marketplace, '--json'], { env, cwd: root })
+    }
     cli(codex, ['plugin', 'marketplace', 'add', root, '--json'], { env, cwd: root })
     cli(codex, ['plugin', 'add', pluginId, '--json'], { env, cwd: root })
     const installedRoot = [join(cache, manifestData.version), join(cache, 'local')].find(dir => existsSync(join(dir, 'runtime', 'server.mjs')))
