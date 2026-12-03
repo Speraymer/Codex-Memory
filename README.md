@@ -1,5 +1,7 @@
 # Codex-Memory
 
+当前版本 **v1.0.3**。[package.json](package.json)
+
 有原文证据、项目隔离、历史版本和可恢复遗忘的 Codex 本地跨对话记忆插件。
 
 将本仓库链接发给你的 agent，并说“按 README 安装”。下面的安装流程直接面向执行安装的 agent。插件使用 MIT 许可，无第三方 npm 依赖，不需要额外的模型 API key 或向量数据库。
