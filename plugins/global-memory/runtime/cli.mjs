@@ -2,14 +2,19 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { MemoryStore } from './store.mjs'
+import { reviewGaps } from './review.mjs'
 import { replay } from './extraction.mjs'
 import { recoverThread } from './history.mjs'
 
 const [command,...args]=process.argv.slice(2)
-const store=new MemoryStore(undefined,{readOnly:['replay','recover-thread'].includes(command) && !args.includes('--apply')})
+const store=new MemoryStore(undefined,{readOnly:command==='review-gaps' || ['replay','recover-thread'].includes(command) && !args.includes('--apply')})
 try {
   let result
   if(command==='status') result=store.status()
+  else if(command==='review-gaps') {
+    if(args.length!==2 || args[0]!=='--since')throw new Error('review-gaps --since ISO')
+    result=reviewGaps(store,args[1])
+  }
   else if(command==='extraction-status') result=store.db.prepare('SELECT status,reason,count(*) AS count FROM extraction_jobs GROUP BY status,reason').all()
   else if(command==='recover-thread') {
     if(!args[0] || args.length>2 || args[1] && args[1]!=='--apply') throw new Error('recover-thread ID [--apply]')

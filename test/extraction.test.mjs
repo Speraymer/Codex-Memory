@@ -163,3 +163,22 @@ test('actual hook subprocess pairs a delayed Stop with its turn, suppresses repe
   assert.equal(store.db.prepare("SELECT count(*) n FROM extraction_jobs WHERE reason='late-stop'").get().n,1)
   assert.deepEqual(store.get('store').memories.map(m=>m.text),[report(8)])
 }))
+
+import {currentReviewHint,previousReviewHint,reviewGaps} from '../plugins/global-memory/runtime/review.mjs'
+test('review exposes eligible previous results and separates unqueued evidence from user cues',()=>fixture(store=>{
+  const f=archived(store,1,'以后默认同时修改两边','平板画面正常，真实设备尚未验证。')
+  assert.ok(currentReviewHint('以后默认同时修改两边'))
+  assert.equal(currentReviewHint('> 以后默认同时修改两边'),'')
+  assert.equal(currentReviewHint('继续'),'')
+  const since='2026-11-01T00:00:00Z'
+  assert.equal(reviewGaps(store,since).counts['no-receipt'],1)
+  assert.equal(reviewGaps(store,since).counts['user-cue'],1)
+  enqueue(store,f);drain(store)
+  const prompt='chat:u1'
+  assert.ok(previousReviewHint(store,'chat',prompt,null).includes(f))
+  assert.equal(previousReviewHint(store,'unrelated',prompt,null),'')
+  store.db.prepare("UPDATE evidence SET project_id='board' WHERE id=?").run(f)
+  assert.equal(previousReviewHint(store,'chat',prompt,'notes'),'')
+  store.db.prepare("UPDATE extraction_jobs SET status='linked' WHERE evidence_id=?").run(f)
+  assert.match(previousReviewHint(store,'chat',prompt,'board'),/验证边界/)
+}))

@@ -1,10 +1,12 @@
 # Codex-Memory
 
-当前版本 **v1.0.3**。[package.json](package.json)
+当前版本 **v1.0.4**。用户表达长期偏好或职责时，提交钩子会提示核对原话。后续任务可以凭证据 ID 审阅同一聊天里已经完成的成果。
 
 有原文证据、项目隔离、历史版本和可恢复遗忘的 Codex 本地跨对话记忆插件。
 
 将本仓库链接发给你的 agent，并说“按 README 安装”。下面的安装流程直接面向执行安装的 agent。插件使用 MIT 许可，无第三方 npm 依赖，不需要额外的模型 API key 或向量数据库。
+
+显式复查历史时，运行 `node plugins/global-memory/runtime/cli.mjs review-gaps --since 2026-11-05T00:00:00+08:00`，日期可替换。输出证据 ID、队列原因和已有引用情况；候选数不等于漏记数。
 
 ## Agent 安装流程
 

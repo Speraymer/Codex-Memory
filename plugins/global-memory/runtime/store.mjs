@@ -7,6 +7,7 @@ import { redactSecrets } from './source.mjs'
 import { blankStore, createTokenizer, remember, recall, forget, restore, STABLE_KINDS, searchTokens } from './core.mjs'
 
 const root = new URL('.', import.meta.url)
+const pluginVersion=JSON.parse(readFileSync(new URL('../.codex-plugin/plugin.json',root),'utf8')).version
 export const tokenizer = createTokenizer(readFileSync(new URL('词典.txt', root), 'utf8'), readFileSync(new URL('词频.txt', root), 'utf8'))
 export const defaultDataDir = () => process.env.GLOBAL_MEMORY_HOME || join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'global-memory')
 const digest = value => createHash('sha256').update(String(value)).digest('hex')
@@ -254,6 +255,6 @@ export class MemoryStore {
   }
   status() {
     const store=this.get('store')
-    return {version:'1.0.1',active:store.memories.filter(x=>!x.supersededBy).length,superseded:store.memories.filter(x=>x.supersededBy).length,deleted:store.deleted.length,evidence:this.db.prepare('SELECT count(*) AS n FROM evidence').get().n,reviewedThreads:this.db.prepare('SELECT count(*) AS n FROM reviews').get().n,projects:this.get('projects')}
+    return {version:pluginVersion,active:store.memories.filter(x=>!x.supersededBy).length,superseded:store.memories.filter(x=>x.supersededBy).length,deleted:store.deleted.length,evidence:this.db.prepare('SELECT count(*) AS n FROM evidence').get().n,reviewedThreads:this.db.prepare('SELECT count(*) AS n FROM reviews').get().n,projects:this.get('projects')}
   }
 }

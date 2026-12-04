@@ -76,7 +76,7 @@ function candidateText(text) {
   const paragraphs = text.trim().split(/^(?:\s*```|\s*~~~)/m,1)[0].trim().split(/\r?\n\s*\r?\n/)
   const lead = plain(paragraphs[0].split(/\r?\n/)[0])
   const first = lead.split(/(?<=[。！？])|(?<=\.)\s+/)[0]
-  const completed = outcome.test(first) || /已将.{2,65}(?:整理成|同步到|迁移至|合并到)|已(?:经)?(?:组装出|收紧|设置为|回滚|回退|降级|退回)/.test(first)
+  const completed = outcome.test(first) || /(?:作业|附加题|基础题|答卷|报告).{0,48}已提交(?:[。！]|$)/.test(first) || /已将.{2,65}(?:整理成|同步到|迁移至|合并到)|已(?:经)?(?:组装出|收紧|设置为|回滚|回退|降级|退回)/.test(first)
   if (first.length < 8 || unsafe.test(lead) || hasSecrets(lead) || uncertain.test(first) || !completed) return null
   const selected = []
   for (const paragraph of paragraphs) {

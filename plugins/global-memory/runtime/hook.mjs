@@ -1,5 +1,6 @@
 import { MemoryStore, redact } from './store.mjs'
 import { atomic, drain, enqueue } from './extraction.mjs'
+import { currentReviewHint, previousReviewHint } from './review.mjs'
 import { scopePrompt } from './discovery.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync } from 'node:fs'
@@ -19,13 +20,17 @@ try {
   if(event==='UserPromptSubmit' && sessionId && typeof input.prompt==='string') {
     const prompt=redact(input.prompt), at=new Date().toISOString()
     const messageId=input.message_id || input.turn_id || `prompt-${randomUUID()}`
+    let previousPrompt
     atomic(store.db,()=>{
+      previousPrompt=store.db.prepare('SELECT prompt_id FROM turns WHERE session_id=?').get(sessionId)?.prompt_id
       projectId=scopePrompt(store,{prompt,cwd:input.cwd||process.cwd(),sessionId,evidenceId:sessionId+':'+messageId})
       promptId=store.addEvidence({thread_id:sessionId,message_id:messageId,turn_id:input.turn_id||messageId,timestamp:at,role:'user',source_kind:'user',project_id:projectId,text:prompt})
       const hash=createHash('sha256').update(prompt).digest('hex')
       const capturedAt=store.db.prepare('SELECT at FROM evidence WHERE id=?').get(promptId).at
       store.db.prepare('INSERT INTO turns VALUES (?,?,?,?,?,0) ON CONFLICT(session_id) DO UPDATE SET prompt_id=excluded.prompt_id,prompt_hash=excluded.prompt_hash,project_id=excluded.project_id,at=excluded.at,block_count=0 WHERE turns.prompt_id!=excluded.prompt_id AND turns.at<=excluded.at').run(sessionId,promptId,hash,projectId,capturedAt)
     })
+    const hints=[currentReviewHint(prompt), previousPrompt!==promptId && previousReviewHint(store,sessionId,previousPrompt,projectId)].filter(Boolean)
+    if(hints.length)context+='\n'+hints.join('\n')
     const carryScope=projectId && !store.projectForQuery(prompt,input.cwd||process.cwd())
     const selected=store.search(prompt,{cwd:input.cwd||process.cwd(),...(carryScope?{projectId}:{}),limit:6})
     if(selected.length) context+='\n相关记忆：\n'+selected.map(m=>JSON.stringify(m)).join('\n')
